@@ -1,0 +1,128 @@
+"""Deterministic unit tests for canonical org policy checks (`shac test`)."""
+
+load(
+    "//checks/org_policy.star",
+    "automated_pr_blast_radius",
+    "gate_integrity_invariants",
+    "no_heap_limit_bandaids",
+    "no_hermes_md",
+    "no_secrets_in_workflow_if_conditionals",
+    "no_secrets_or_env_files",
+    "no_shell_true",
+    "no_tracked_beads",
+    "no_unexplained_pragma_or_disable",
+    "no_unittest_mock_in_tests",
+    "no_unpinned_github_actions",
+)
+
+def test_no_unpinned_github_actions():
+    bad = testing.run(no_unpinned_github_actions, files = {
+        ".github/workflows/ci.yml": "steps:\n  - uses: actions/checkout@v7\n",
+    })
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_unpinned_github_actions, files = {
+        ".github/workflows/ci.yml": "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n  - uses: ./.github/workflows/reusable-trivy.yml\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_secrets_in_workflow_if_conditionals():
+    bad = testing.run(no_secrets_in_workflow_if_conditionals, files = {
+        ".github/workflows/ci.yml": "steps:\n  - if: secrets.FOO != ''\n",
+    })
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_secrets_in_workflow_if_conditionals, files = {
+        ".github/workflows/ci.yml": "steps:\n  - if: vars.FOO != ''\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_secrets_or_env_files():
+    bad = testing.run(no_secrets_or_env_files, files = {
+        ".env": "SECRET=1\n",
+        "keys/prod.pem": "key\n",
+    })
+    asserts.eq(len(bad.findings), 2)
+    good = testing.run(no_secrets_or_env_files, files = {
+        ".env.example": "KEY=placeholder\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_tracked_beads():
+    bad = testing.run(no_tracked_beads, files = {".beads/issues.jsonl": "{}\n"})
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_tracked_beads, files = {"README.md": "ok\n"})
+    asserts.eq(good.findings, ())
+
+def test_no_unittest_mock_in_tests():
+    bad = testing.run(no_unittest_mock_in_tests, files = {
+        "tests/test_app.py": "from unittest.mock import MagicMock\n",
+    })
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_unittest_mock_in_tests, files = {
+        "tests/test_app.py": "def test_ok():\n    assert True\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_unexplained_pragma_or_disable():
+    bad = testing.run(no_unexplained_pragma_or_disable, files = {
+        "src/app.py": "x = 1  # pragma: no cover\n",
+    })
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_unexplained_pragma_or_disable, files = {
+        "src/app.py": "x = 1  # pragma: no cover - OS boundary\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_shell_true():
+    bad = testing.run(no_shell_true, files = {
+        "src/app.py": "subprocess.run(cmd, shell=True)\n",
+    })
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_shell_true, files = {
+        "src/app.py": "subprocess.run(cmd, shell=False)\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_heap_limit_bandaids():
+    bad = testing.run(no_heap_limit_bandaids, files = {
+        "build.sh": "NODE_OPTIONS=--max-old-space-size=8192 npm run build\n",
+    })
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_heap_limit_bandaids, files = {
+        "build.sh": "npm run build\n",
+        "OSS_STANDARDS.md": "--max-old-space-size is forbidden\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_hermes_md():
+    bad = testing.run(no_hermes_md, files = {"HERMES.md": "shadow\n"})
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_hermes_md, files = {"AGENTS.md": "canonical\n"})
+    asserts.eq(good.findings, ())
+
+def test_gate_integrity_invariants():
+    bad = testing.run(gate_integrity_invariants, files = {
+        "shac.textproto": "allow_network: true\n",
+        "pyproject.toml": "fail_under = 80\n",
+        ".github/workflows/reusable-trivy.yml": "uses: aquasecurity/trivy-action@abc\n",
+    })
+    asserts.eq(len(bad.findings), 3)
+    good = testing.run(gate_integrity_invariants, files = {
+        "shac.textproto": "allow_network: false\n",
+        "pyproject.toml": "fail_under = 100\n",
+        ".github/workflows/reusable-trivy.yml": 'uses: aquasecurity/trivy-action@abc\nexit-code: "1"\n',
+    })
+    asserts.eq(good.findings, ())
+
+def test_automated_pr_blast_radius():
+    bad = testing.run(
+        automated_pr_blast_radius,
+        files = {".github/workflows/ci.yml": "name: CI\n"},
+        vars = {"automated_pr": "true"},
+    )
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(
+        automated_pr_blast_radius,
+        files = {".github/workflows/ci.yml": "name: CI\n"},
+        vars = {"automated_pr": "false"},
+    )
+    asserts.eq(good.findings, ())

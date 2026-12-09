@@ -1,0 +1,222 @@
+"""Canonical organization-wide `shac` Starlark policy checks for InnodataAgenticResearch."""
+
+_PROTECTED_AUTOMATED_PR_EXACT_PATHS = (
+    "shac.star",
+    "shac.textproto",
+    "AGENTS.md",
+    "STANDARDS.md",
+    "OSS_STANDARDS.md",
+    "SECURITY.md",
+    "LICENSE",
+    ".github/CODEOWNERS",
+    "renovate.json",
+    ".trivyignore.yaml",
+)
+
+def no_unpinned_github_actions(ctx):
+    """Every external `uses:` in `.github/workflows/*.yml` must pin a 40-char commit SHA."""
+    for path in ctx.scm.affected_files():
+        if not path.startswith(".github/workflows/") or not (path.endswith(".yml") or path.endswith(".yaml")):
+            continue
+        lines = str(ctx.io.read_file(path)).splitlines()
+        for idx, line in enumerate(lines, 1):
+            m = ctx.re.match(r"^\s*-?\s*uses:\s*([^\s#]+)", line)
+            if not m:
+                continue
+            ref = m.groups[1]
+            if ref.startswith("./"):
+                continue
+            if not ctx.re.match(r"^[^@]+@[0-9a-f]{40}$", ref):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "GitHub Action '%s' must be pinned to a full 40-character commit SHA." % ref,
+                )
+
+def no_secrets_in_workflow_if_conditionals(ctx):
+    """Forbid `secrets.*` inside GitHub Actions `if:` expressions (rejected at workflow parse time)."""
+    for path in ctx.scm.affected_files():
+        if not path.startswith(".github/workflows/") or not (path.endswith(".yml") or path.endswith(".yaml")):
+            continue
+        lines = str(ctx.io.read_file(path)).splitlines()
+        for idx, line in enumerate(lines, 1):
+            if ctx.re.match(r"^\s*-?\s*if:\s*.*\bsecrets\.[A-Za-z_]", line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "GitHub Actions forbids `secrets.*` directly in `if:` conditionals; gate on `vars.*` or job `env:` instead.",
+                )
+
+def no_secrets_or_env_files(ctx):
+    """Forbid tracked `.env` secret files or private key files."""
+    for path in ctx.scm.affected_files():
+        name = path.rsplit("/", 1)[-1]
+        if (
+            name == ".env" or
+            (name.startswith(".env.") and name not in (".env.example", ".env.sample", ".env.template")) or
+            name.endswith(".pem") or
+            name.endswith(".key")
+        ):
+            ctx.emit.finding(
+                level = "error",
+                filepath = path,
+                message = "Do not commit secret/environment file '%s'." % path,
+            )
+
+def no_tracked_beads(ctx):
+    """Keep `.beads/` issue tracking directories strictly local and untracked."""
+    for path in ctx.scm.affected_files():
+        if path == ".beads" or path.startswith(".beads/"):
+            ctx.emit.finding(
+                level = "error",
+                filepath = path,
+                message = "Do not track `.beads/` files in git.",
+            )
+
+def no_unittest_mock_in_tests(ctx):
+    """Tests must use deterministic fakes/dependency injection, never `unittest.mock`."""
+    for path in ctx.scm.affected_files():
+        if not path.startswith("tests/") or not path.endswith(".py"):
+            continue
+        lines = str(ctx.io.read_file(path)).splitlines()
+        for idx, line in enumerate(lines, 1):
+            if ctx.re.match(r"^\s*(from\s+unittest\s+import\s+mock|import\s+unittest\.mock|from\s+unittest\.mock\s+import)", line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Do not use unittest.mock; inject deterministic fakes instead.",
+                )
+
+def no_unexplained_pragma_or_disable(ctx):
+    """Coverage/linter/type exclusions must include a `- <reason>` explanation on the same line."""
+    for path in ctx.scm.affected_files():
+        if not (path.startswith("src/") or path.startswith("tests/")) or not path.endswith(".py"):
+            continue
+        lines = str(ctx.io.read_file(path)).splitlines()
+        for idx, line in enumerate(lines, 1):
+            if "# pragma: no cover" in line and not ctx.re.match(r".*#\s*pragma:\s*no\s*cover\s*-\s*\S+", line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "`# pragma: no cover` requires `- <reason>` on the same line.",
+                )
+            if "# type: ignore" in line and not ctx.re.match(r".*#\s*type:\s*ignore(\[[^\]]+\])?\s*-\s*\S+", line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "`# type: ignore` requires `- <reason>` on the same line.",
+                )
+            if "# noqa" in line and not ctx.re.match(r".*#\s*noqa(:[A-Za-z0-9,\s]+)?\s*-\s*\S+", line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "`# noqa` requires `- <reason>` on the same line.",
+                )
+
+def no_shell_true(ctx):
+    """Forbid `shell=True` in subprocess execution under `src/`."""
+    for path in ctx.scm.affected_files():
+        if not path.startswith("src/") or not path.endswith(".py"):
+            continue
+        lines = str(ctx.io.read_file(path)).splitlines()
+        for idx, line in enumerate(lines, 1):
+            if ctx.re.match(r".*\bshell\s*=\s*True\b.*", line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Never invoke subprocess with shell=True; pass explicit argument lists.",
+                )
+
+def no_heap_limit_bandaids(ctx):
+    """Forbid `--max-old-space-size` memory-leak workarounds in scripts/manifests."""
+    for path in ctx.scm.affected_files():
+        if path.endswith(".star") or path.endswith(".md"):
+            continue
+        text = str(ctx.io.read_file(path))
+        if "--max-old-space-size" in text:
+            ctx.emit.finding(
+                level = "error",
+                filepath = path,
+                message = "Do not inflate Node heap limits (--max-old-space-size); fix the underlying memory leak.",
+            )
+
+def no_hermes_md(ctx):
+    """Forbid `HERMES.md` or `.hermes.md` from shadowing canonical `AGENTS.md`."""
+    for path in ctx.scm.affected_files():
+        name = path.rsplit("/", 1)[-1].lower()
+        if name in ("hermes.md", ".hermes.md"):
+            ctx.emit.finding(
+                level = "error",
+                filepath = path,
+                message = "Use canonical AGENTS.md instead of HERMES.md/.hermes.md.",
+            )
+
+def gate_integrity_invariants(ctx):
+    """Block weakening of `shac.textproto` isolation, 100% coverage floor, or Trivy hard-fail."""
+    st_shac = ctx.io.stat("shac.textproto")
+    if st_shac and st_shac.is_file:
+        shac_cfg = str(ctx.io.read_file("shac.textproto"))
+        if ctx.re.match(r"(?m)^\s*allow_network\s*:\s*true\b", shac_cfg):
+            ctx.emit.finding(
+                level = "error",
+                filepath = "shac.textproto",
+                message = "shac.textproto must keep `allow_network: false` to preserve hermetic sandbox isolation.",
+            )
+    st_py = ctx.io.stat("pyproject.toml")
+    if st_py and st_py.is_file:
+        pyproj = str(ctx.io.read_file("pyproject.toml"))
+        if not ctx.re.match(r"(?m)^\s*fail_under\s*=\s*100(\.0+)?\s*$", pyproj):
+            ctx.emit.finding(
+                level = "error",
+                filepath = "pyproject.toml",
+                message = "pyproject.toml must preserve `fail_under = 100` coverage floor.",
+            )
+    for wf in (".github/workflows/ci.yml", ".github/workflows/reusable-trivy.yml"):
+        st_wf = ctx.io.stat(wf)
+        if st_wf and st_wf.is_file:
+            wf_text = str(ctx.io.read_file(wf))
+            if "trivy-action" in wf_text and 'exit-code: "1"' not in wf_text and "exit-code: '1'" not in wf_text:
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = wf,
+                    message = "Trivy security gate in %s must preserve `exit-code: \"1\"`." % wf,
+                )
+
+def automated_pr_blast_radius(ctx):
+    """Block automated PRs from mutating protected governance, workflow, or policy files."""
+    if ctx.vars.get("automated_pr") != "true":
+        return
+    for path in ctx.scm.affected_files():
+        if (
+            path in _PROTECTED_AUTOMATED_PR_EXACT_PATHS or
+            path.startswith(".github/workflows/") or
+            path.startswith("checks/")
+        ):
+            ctx.emit.finding(
+                level = "error",
+                filepath = path,
+                message = "Automated PRs (automated_pr=true) must not modify protected workflow, governance, or policy file '%s'." % path,
+            )
+
+def register_org_policy_checks():
+    for impl in [
+        no_unpinned_github_actions,
+        no_secrets_in_workflow_if_conditionals,
+        no_secrets_or_env_files,
+        no_tracked_beads,
+        no_unittest_mock_in_tests,
+        no_unexplained_pragma_or_disable,
+        no_shell_true,
+        no_heap_limit_bandaids,
+        no_hermes_md,
+        gate_integrity_invariants,
+        automated_pr_blast_radius,
+    ]:
+        shac.register_check(impl)

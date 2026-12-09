@@ -1,0 +1,15 @@
+min_shac_version: "0.1.0"
+allow_network: false
+vars: [
+  {
+    name: "automated_pr"
+    description: "Set to 'true' by automated PR policy gates to enforce blast-radius limits."
+    default: "false"
+  }
+]
+passthrough_env: [
+  {
+    name: "NIX_STORE"
+    is_path: true
+  }
+]
