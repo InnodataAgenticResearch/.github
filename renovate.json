@@ -1,0 +1,36 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "branchPrefix": "renovate/",
+  "timezone": "UTC",
+  "schedule": [
+    "before 4am on every day"
+  ],
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false
+  },
+  "packageRules": [
+    {
+      "description": "Group Nix and GitHub Actions updates into one PR",
+      "matchManagers": [
+        "nix",
+        "github-actions"
+      ],
+      "groupName": "org-workflows-and-nix"
+    },
+    {
+      "description": "Require human review on major semver jumps",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false
+    }
+  ]
+}
