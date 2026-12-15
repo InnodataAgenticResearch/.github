@@ -1,0 +1,187 @@
+name: Reusable Shac-MCP Automated PR Policy Review & Auto-Merge
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: "Explicit PR number when dispatched manually"
+        required: false
+        type: string
+        default: ""
+      head_sha:
+        description: "Workflow run head SHA"
+        required: false
+        type: string
+        default: ""
+      head_branch:
+        description: "Workflow run head branch"
+        required: false
+        type: string
+        default: ""
+      ci_conclusion:
+        description: "Completed CI workflow conclusion"
+        required: false
+        type: string
+        default: "success"
+      reviewer_app_id:
+        description: "Optional Reviewer GitHub App ID for protected-branch APPROVE reviews"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      REVIEWER_APP_PRIVATE_KEY:
+        required: false
+      REVIEWER_BOT_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  policy-verify:
+    name: Verify automated PR via shac-mcp v0.5.0
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: ${{ steps.meta.outputs.pr_number }}
+      ci_conclusion: ${{ steps.meta.outputs.ci_conclusion }}
+      policy_ok: ${{ steps.verify.outputs.policy_ok }}
+    steps:
+      - name: Resolve automated PR metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_PR: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          HEAD_BRANCH: ${{ inputs.head_branch }}
+          CI_CONCLUSION: ${{ inputs.ci_conclusion }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${INPUT_PR}" ]]; then
+            PR_JSON="$(gh pr view "${INPUT_PR}" --json number,headRefOid)"
+            PR_NUM="$(printf '%s' "${PR_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["number"])')"
+            SHA="$(printf '%s' "${PR_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["headRefOid"])')"
+            CONCL="success"
+          else
+            PR_NUM="$(gh pr list --head "${HEAD_BRANCH}" --state open --json number,headRefOid --jq ".[] | select(.headRefOid == \"${HEAD_SHA}\") | .number" | head -n 1)"
+            SHA="${HEAD_SHA}"
+            CONCL="${CI_CONCLUSION}"
+          fi
+          echo "pr_number=${PR_NUM}" >> "${GITHUB_OUTPUT}"
+          echo "head_sha=${SHA}" >> "${GITHUB_OUTPUT}"
+          echo "ci_conclusion=${CONCL}" >> "${GITHUB_OUTPUT}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.meta.outputs.pr_number != ''
+        with:
+          ref: ${{ steps.meta.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: steps.meta.outputs.pr_number != ''
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        if: steps.meta.outputs.pr_number != ''
+
+      - name: Enforce shac-mcp MCP policy gate (diff-scoped automated_pr=true + full check)
+        id: verify
+        if: steps.meta.outputs.pr_number != ''
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          SHAC_MCP_OUT="$(nix build github:InnodataAgenticResearch/shac-mcp#shac-mcp --no-link --print-out-paths)"
+          RESP="$(printf '%s\n%s\n%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shac_check","arguments":{"all_files":false,"diff_base":"origin/main","no_untracked":true,"run_tests":false,"vars":{"automated_pr":"true"}}}}' \
+            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"shac_check","arguments":{"all_files":true,"no_untracked":true,"run_tests":true}}}' \
+            | "${SHAC_MCP_OUT}/bin/shac-mcp")"
+          printf '%s\n' "${RESP}" | python3 -c '
+          import json, sys
+          lines = [json.loads(l) for l in sys.stdin if l.strip()]
+          assert len(lines) == 3, lines
+          for call_msg in lines[1:]:
+              call_res = call_msg["result"]
+              payload = json.loads(call_res["content"][0]["text"])
+              if call_res.get("isError") or not payload.get("ok"):
+                  print(json.dumps(payload, indent=2), file=sys.stderr)
+                  sys.exit(1)
+          '
+          echo "policy_ok=true" >> "${GITHUB_OUTPUT}"
+
+  automerge:
+    name: Distinct second-identity verification & squash auto-merge
+    needs: policy-verify
+    if: >-
+      needs.policy-verify.outputs.pr_number != '' &&
+      needs.policy-verify.outputs.ci_conclusion == 'success' &&
+      needs.policy-verify.outputs.policy_ok == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Mint Reviewer GitHub App token (when reviewer_app_id is provided)
+        id: reviewer_app
+        if: inputs.reviewer_app_id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.reviewer_app_id }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+
+      - name: Verify distinct second identity and squash-merge automated PR
+        env:
+          APP_TOK: ${{ steps.reviewer_app.outputs.token }}
+          BOT_TOK: ${{ secrets.REVIEWER_BOT_TOKEN }}
+          ACTIONS_TOK: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.policy-verify.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          RECEIPT="Verified deterministically by \`shac-mcp\` (\`automated_pr=true\` and \`shac test\`) with all CI checks green."
+          REVIEWER_TOK="${APP_TOK:-${BOT_TOK:-}}"
+          if [[ -n "${REVIEWER_TOK}" ]]; then
+            export GH_TOKEN="${REVIEWER_TOK}"
+            gh pr review "${PR_NUMBER}" --approve --body "${RECEIPT}"
+          else
+            export GH_TOKEN="${ACTIONS_TOK}"
+            PR_AUTHOR="$(gh pr view "${PR_NUMBER}" --json author --jq .author.login)"
+            if [[ "${PR_AUTHOR}" == "app/github-actions" || "${PR_AUTHOR}" == "github-actions[bot]" ]]; then
+              echo "::error::PR #${PR_NUMBER} was authored by github-actions[bot]; configure reviewer_app_id + REVIEWER_APP_PRIVATE_KEY (or REVIEWER_BOT_TOKEN) to preserve two-identity separation." >&2
+              exit 1
+            fi
+            gh pr comment "${PR_NUMBER}" --body "${RECEIPT}"
+          fi
+          if ! gh pr merge "${PR_NUMBER}" --squash --delete-branch; then
+            gh pr merge "${PR_NUMBER}" --auto --squash --delete-branch
+          fi
+
+  escalate:
+    name: Escalate failing automated PR
+    needs: policy-verify
+    if: >-
+      always() &&
+      needs.policy-verify.outputs.pr_number != '' &&
+      (
+        needs.policy-verify.outputs.ci_conclusion != 'success' ||
+        needs.policy-verify.outputs.policy_ok != 'true'
+      )
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post escalation comment blocking auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.policy-verify.outputs.pr_number }}
+          CI_CONCLUSION: ${{ needs.policy-verify.outputs.ci_conclusion }}
+          POLICY_OK: ${{ needs.policy-verify.outputs.policy_ok }}
+        run: |
+          set -euo pipefail
+          gh pr comment "${PR_NUMBER}" --body "Automated PR blocked from auto-merge (\`ci=${CI_CONCLUSION}\`, \`shac_mcp_policy_ok=${POLICY_OK:-false}\`). Run \`shac-mcp\` (\`shac_check\` with \`vars={\"automated_pr\": \"true\"}\`) to remediate within allowed blast radius."

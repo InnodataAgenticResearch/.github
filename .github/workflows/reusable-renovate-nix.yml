@@ -1,0 +1,86 @@
+name: Reusable Host-Nix Renovate
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: "Renovate dryRun mode ('full', 'lookup', or '' for live PRs)"
+        required: false
+        type: string
+        default: ""
+      updater_app_id:
+        description: "Optional GitHub App ID for minting short-lived Updater tokens"
+        required: false
+        type: string
+        default: ""
+      allowed_commands:
+        description: "JSON regex array passed to RENOVATE_ALLOWED_COMMANDS"
+        required: false
+        type: string
+        default: '["^bash scripts/renovate_post_upgrade\\.sh$"]'
+    secrets:
+      UPDATER_APP_PRIVATE_KEY:
+        required: false
+      RENOVATE_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  renovate:
+    name: Host-Nix Renovate with shac postUpgradeTasks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mint Updater GitHub App token (when updater_app_id is provided)
+        id: app_token
+        if: inputs.updater_app_id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.updater_app_id }}
+          private-key: ${{ secrets.UPDATER_APP_PRIVATE_KEY }}
+
+      - name: Resolve Renovate authentication token (fail closed if missing)
+        id: auth
+        env:
+          APP_TOKEN: ${{ steps.app_token.outputs.token }}
+          PAT_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+        run: |
+          set -euo pipefail
+          TOKEN="${APP_TOKEN:-${PAT_TOKEN:-}}"
+          if [[ -z "${TOKEN}" ]]; then
+            echo "::error::Missing Renovate Updater credentials. Provide updater_app_id + UPDATER_APP_PRIVATE_KEY or RENOVATE_TOKEN." >&2
+            exit 1
+          fi
+          echo "::add-mask::${TOKEN}"
+          echo "token=${TOKEN}" >> "${GITHUB_OUTPUT}"
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+
+      - name: Run Renovate on Nix-enabled host
+        env:
+          LOG_LEVEL: info
+          RENOVATE_TOKEN: ${{ steps.auth.outputs.token }}
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_ALLOWED_COMMANDS: ${{ inputs.allowed_commands }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${DRY_RUN_INPUT}" ]]; then
+            export RENOVATE_DRY_RUN="${DRY_RUN_INPUT}"
+          fi
+          if [[ -f flake.lock ]]; then
+            nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#git -c renovate
+          else
+            nix shell nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#git -c renovate
+          fi
