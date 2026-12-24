@@ -39,7 +39,7 @@ permissions: {}
 jobs:
   policy-verify:
     name: Verify automated PR via shac-mcp v0.5.0
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       pull-requests: read
@@ -121,7 +121,7 @@ jobs:
       needs.policy-verify.outputs.pr_number != '' &&
       needs.policy-verify.outputs.ci_conclusion == 'success' &&
       needs.policy-verify.outputs.policy_ok == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
       pull-requests: write
@@ -171,7 +171,7 @@ jobs:
         needs.policy-verify.outputs.ci_conclusion != 'success' ||
         needs.policy-verify.outputs.policy_ok != 'true'
       )
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       pull-requests: write
     steps:
