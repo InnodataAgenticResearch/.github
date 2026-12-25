@@ -13,6 +13,7 @@ load(
     "no_unexplained_pragma_or_disable",
     "no_unittest_mock_in_tests",
     "no_unpinned_github_actions",
+    "no_unsafe_renovate_runner_config",
 )
 
 def test_no_unpinned_github_actions():
@@ -32,6 +33,29 @@ def test_no_secrets_in_workflow_if_conditionals():
     asserts.eq(len(bad.findings), 1)
     good = testing.run(no_secrets_in_workflow_if_conditionals, files = {
         ".github/workflows/ci.yml": "steps:\n  - if: vars.FOO != ''\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_unsafe_renovate_runner_config():
+    bad = testing.run(no_unsafe_renovate_runner_config, files = {
+        ".github/workflows/renovate-public-watcher.yml": (
+            'TARGET_REPO_INPUT="${inputs_target}"\n' +
+            'gh api -X PATCH "repos/${repo}" -F allow_auto_merge=true\n' +
+            'forkProcessing: "enabled",\n' +
+            'RENOVATE_EXPOSE_ALL_ENV: "true"\n' +
+            'RENOVATE_INTERNAL_HOST_ACCESS: "allow"\n'
+        ),
+        "renovate.json": '{\n  "exposeAllEnv": true\n}\n',
+    })
+    asserts.eq(len(bad.findings), 6)
+    good = testing.run(no_unsafe_renovate_runner_config, files = {
+        ".github/workflows/renovate-public-watcher.yml": (
+            'if [[ ! "${TARGET_REPO_INPUT}" =~ ^InnodataAgenticResearch/[A-Za-z0-9._-]+$ ]]; then exit 1; fi\n' +
+            'forkProcessing: "disabled",\n' +
+            "exposeAllEnv: false,\n" +
+            'internalHostAccess: "block",\n'
+        ),
+        "renovate.json": '{\n  "forkProcessing": "disabled",\n  "exposeAllEnv": false\n}\n',
     })
     asserts.eq(good.findings, ())
 

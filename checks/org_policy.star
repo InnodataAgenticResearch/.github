@@ -49,6 +49,58 @@ def no_secrets_in_workflow_if_conditionals(ctx):
                     message = "GitHub Actions forbids `secrets.*` directly in `if:` conditionals; gate on `vars.*` or job `env:` instead.",
                 )
 
+def no_unsafe_renovate_runner_config(ctx):
+    """Block credential-exposure settings in self-hosted Renovate workflows and presets."""
+    for path in ctx.scm.affected_files():
+        is_wf = path.startswith(".github/workflows/") and (path.endswith(".yml") or path.endswith(".yaml"))
+        name = path.rsplit("/", 1)[-1]
+        is_renovate_cfg = name in (
+            "renovate.json",
+            "renovate.json5",
+            ".renovaterc",
+            ".renovaterc.json",
+            "renovate-org-preset.json",
+        )
+        if not (is_wf or is_renovate_cfg):
+            continue
+        text = str(ctx.io.read_file(path))
+        if is_wf and "TARGET_REPO_INPUT" in text and "^InnodataAgenticResearch/" not in text:
+            ctx.emit.finding(
+                level = "error",
+                filepath = path,
+                message = "Workflows accepting TARGET_REPO_INPUT must enforce '^InnodataAgenticResearch/' org-prefix validation before invoking gh api or Renovate.",
+            )
+        lines = text.splitlines()
+        for idx, line in enumerate(lines, 1):
+            if ctx.re.match(r'.*("forkProcessing"|forkProcessing|RENOVATE_FORK_PROCESSING)\s*:\s*"?(enabled|true)"?\b.*', line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Self-hosted Renovate must keep forkProcessing disabled so forks cannot execute postUpgradeTasks or access runner tokens.",
+                )
+            if ctx.re.match(r'.*("exposeAllEnv"|exposeAllEnv|RENOVATE_EXPOSE_ALL_ENV)\s*:\s*"?true"?\b.*', line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Self-hosted Renovate must never set exposeAllEnv=true; keep runner secrets isolated from postUpgradeTasks.",
+                )
+            if ctx.re.match(r'.*("internalHostAccess"|internalHostAccess|RENOVATE_INTERNAL_HOST_ACCESS)\s*:\s*"?allow"?\b.*', line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Self-hosted Renovate must block internalHostAccess ('block') to prevent SSRF against internal runner endpoints.",
+                )
+            if is_wf and ctx.re.match(r'.*\bgh\s+api\b.*-X\s+PATCH\s+["\']?repos/.*', line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Workflows must not mutate repository settings via 'gh api -X PATCH repos/...', which forces automation tokens to carry Administration:write scope.",
+                )
+
 def no_secrets_or_env_files(ctx):
     """Forbid tracked `.env` secret files or private key files."""
     for path in ctx.scm.affected_files():
@@ -209,6 +261,7 @@ def register_org_policy_checks():
     for impl in [
         no_unpinned_github_actions,
         no_secrets_in_workflow_if_conditionals,
+        no_unsafe_renovate_runner_config,
         no_secrets_or_env_files,
         no_tracked_beads,
         no_unittest_mock_in_tests,

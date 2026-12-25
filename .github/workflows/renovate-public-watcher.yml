@@ -65,7 +65,15 @@ jobs:
           TARGET_REPO_INPUT: ${{ inputs.target_repo }}
         run: |
           set -euo pipefail
+          if [[ -n "${DRY_RUN_INPUT}" && ! "${DRY_RUN_INPUT}" =~ ^(full|lookup|extract)$ ]]; then
+            echo "::error::Invalid dry_run input '${DRY_RUN_INPUT}'; expected '', 'full', 'lookup', or 'extract'." >&2
+            exit 1
+          fi
           if [[ -n "${TARGET_REPO_INPUT}" ]]; then
+            if [[ ! "${TARGET_REPO_INPUT}" =~ ^InnodataAgenticResearch/[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::Target repository '${TARGET_REPO_INPUT}' must belong to 'InnodataAgenticResearch/'." >&2
+              exit 1
+            fi
             vis="$(gh api "repos/${TARGET_REPO_INPUT}" --jq '.visibility')"
             if [[ "${vis}" != "public" ]]; then
               echo "::error::Target repository '${TARGET_REPO_INPUT}' has visibility '${vis}', expected 'public'." >&2
@@ -93,10 +101,9 @@ jobs:
           echo "[]" > /tmp/renovate-repo-entries.json
 
           while IFS= read -r repo; do
-            if [[ -z "${DRY_RUN_INPUT}" ]]; then
-              gh api -X PATCH "repos/${repo}" \
-                -F allow_auto_merge=true \
-                -F delete_branch_on_merge=true >/dev/null
+            if [[ ! "${repo}" =~ ^InnodataAgenticResearch/[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::Refusing out-of-org repository entry '${repo}'." >&2
+              exit 1
             fi
 
             has_repo_cfg="false"
@@ -122,12 +129,17 @@ jobs:
             platform: "github",
             onboarding: false,
             requireConfig: "optional",
-            forkProcessing: "enabled",
+            forkProcessing: "disabled",
+            exposeAllEnv: false,
+            internalHostAccess: "block",
+            gitAuthor: "Innodata Renovate Bot <29139614+renovate[bot]@users.noreply.github.com>",
             allowedCommands: ["^bash scripts/renovate_post_upgrade\\.sh$"],
             repositories: $repos[0]
           }' > /tmp/renovate-public-repos.config.json
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
