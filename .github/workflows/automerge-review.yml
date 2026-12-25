@@ -1,0 +1,54 @@
+name: Automated PR Shac Policy Review & Auto-Merge
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Automated PR number to verify with shac-mcp and approve/automerge"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  automerge-gate:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.event == 'pull_request' &&
+        (
+          startsWith(github.event.workflow_run.head_branch, 'renovate/') ||
+          startsWith(github.event.workflow_run.head_branch, 'auto/') ||
+          startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+        )
+      )
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/reusable-shac-automerge.yml
+    with:
+      pr_number: ${{ inputs.pr_number || '' }}
+      head_sha: ${{ github.event.workflow_run.head_sha || '' }}
+      head_branch: ${{ github.event.workflow_run.head_branch || '' }}
+      ci_conclusion: ${{ github.event.workflow_run.conclusion || 'success' }}
+      reviewer_app_id: ${{ vars.REVIEWER_APP_ID }}
+    secrets:
+      REVIEWER_APP_PRIVATE_KEY: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+      REVIEWER_BOT_TOKEN: ${{ secrets.REVIEWER_BOT_TOKEN }}
+
+  advance-queue:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/reusable-automerge-queue.yml
+    with:
+      updater_app_id: ${{ vars.UPDATER_APP_ID }}
+    secrets:
+      UPDATER_APP_PRIVATE_KEY: ${{ secrets.UPDATER_APP_PRIVATE_KEY }}
+      RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
