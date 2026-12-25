@@ -6,6 +6,7 @@ load(
     "gate_integrity_invariants",
     "no_heap_limit_bandaids",
     "no_hermes_md",
+    "no_internal_tracker_refs",
     "no_secrets_in_workflow_if_conditionals",
     "no_secrets_or_env_files",
     "no_shell_true",
@@ -149,4 +150,16 @@ def test_automated_pr_blast_radius():
         files = {".github/workflows/ci.yml": "name: CI\n"},
         vars = {"automated_pr": "false"},
     )
+    asserts.eq(good.findings, ())
+
+def test_no_internal_tracker_refs():
+    bad = testing.run(no_internal_tracker_refs, files = {
+        "README.md": "Fixes (" + "makor-" + "f4ou / " + "INN-" + "1346)\n",
+        "src/app.py": "# Ref " + "makor-" + "1x5.2\n",
+    })
+    asserts.eq(len(bad.findings), 2)
+    good = testing.run(no_internal_tracker_refs, files = {
+        "docs/package.json": '{\n  "name": "makor-docs"\n}\n',
+        "README.md": "Public documentation without internal issue IDs.\n",
+    })
     asserts.eq(good.findings, ())

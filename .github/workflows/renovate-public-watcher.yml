@@ -118,7 +118,7 @@ jobs:
               echo "  - ${repo}: using repository-defined Renovate config"
               entry="$(jq -n --arg r "${repo}" '{repository: $r}')"
             else
-              echo "  - ${repo}: applying default org group:all + automerge preset"
+              echo "  - ${repo}: applying default org Renovate preset"
               entry="$(jq -n --arg r "${repo}" --argjson p "${preset_no_schema}" '$p + {repository: $r}')"
             fi
             jq --argjson e "${entry}" '. + [$e]' /tmp/renovate-repo-entries.json > /tmp/renovate-repo-entries.next.json
@@ -159,52 +159,4 @@ jobs:
           if [[ -n "${DRY_RUN_INPUT}" ]]; then
             export RENOVATE_DRY_RUN="${DRY_RUN_INPUT}"
           fi
-          nix shell --inputs-from . nixpkgs#renovate nixpkgs#pnpm nixpkgs#git -c renovate
-
-      - name: Arm unattended squash auto-merge on open Renovate PRs across public repos
-        if: inputs.dry_run == ''
-        env:
-          GH_TOKEN: ${{ steps.auth.outputs.token }}
-        run: |
-          set -euo pipefail
-          while IFS= read -r repo; do
-            prs="$(gh pr list --repo "${repo}" --state open --json number,headRefName,headRefOid,autoMergeRequest,mergeStateStatus)"
-            mapfile -t r_prs < <(printf '%s' "${prs}" | jq -c '.[] | select(.headRefName | startswith("renovate/"))')
-            if [[ "${#r_prs[@]}" -eq 0 ]]; then
-              echo "${repo}: no open Renovate PRs."
-              continue
-            fi
-
-            for pr in "${r_prs[@]}"; do
-              num="$(printf '%s' "${pr}" | jq -r '.number')"
-              branch="$(printf '%s' "${pr}" | jq -r '.headRefName')"
-              oid="$(printf '%s' "${pr}" | jq -r '.headRefOid')"
-              has_automerge="$(printf '%s' "${pr}" | jq -r '.autoMergeRequest != null')"
-              merge_state="$(printf '%s' "${pr}" | jq -r '.mergeStateStatus')"
-
-              if [[ "${has_automerge}" == "true" ]]; then
-                echo "${repo}#${num} (${branch}): squash auto-merge already armed (state=${merge_state})."
-                continue
-              fi
-
-              if [[ "${merge_state}" == "CLEAN" ]]; then
-                cr_summary="$(gh api "repos/${repo}/commits/${oid}/check-runs" --jq '{
-                  total: .total_count,
-                  pending: [.check_runs[] | select(.status != "completed")] | length,
-                  failed: [.check_runs[] | select(.status == "completed" and (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral"))] | length
-                }')"
-                total_cr="$(printf '%s' "${cr_summary}" | jq -r '.total')"
-                pending_cr="$(printf '%s' "${cr_summary}" | jq -r '.pending')"
-                failed_cr="$(printf '%s' "${cr_summary}" | jq -r '.failed')"
-                if [[ "${total_cr}" -gt 0 && "${pending_cr}" -eq 0 && "${failed_cr}" -eq 0 ]]; then
-                  echo "${repo}#${num} (${branch}): all ${total_cr} check-run(s) passed and PR is CLEAN; squash-merging..."
-                  gh pr merge "${num}" --repo "${repo}" --squash --delete-branch
-                else
-                  echo "${repo}#${num} (${branch}): state=CLEAN (total=${total_cr}, pending=${pending_cr}, failed=${failed_cr}); waiting for green CI."
-                fi
-              else
-                echo "${repo}#${num} (${branch}): arming GitHub squash auto-merge (state=${merge_state})..."
-                gh pr merge "${num}" --repo "${repo}" --auto --squash --delete-branch
-              fi
-            done
-          done < <(jq -r '.[]' /tmp/public-repos.json)
+          nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#pnpm nixpkgs#uv nixpkgs#git -c renovate
