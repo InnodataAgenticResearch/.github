@@ -2,39 +2,50 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "group:all"
+    "helpers:pinGitHubActionDigests"
   ],
+  "branchPrefix": "renovate/",
   "timezone": "UTC",
   "schedule": [
-    "at any time"
+    "before 5am on monday"
   ],
-  "prHourlyLimit": 0,
-  "prConcurrentLimit": 0,
+  "prHourlyLimit": 2,
+  "prConcurrentLimit": 5,
   "rangeStrategy": "bump",
-  "minimumReleaseAge": "1 day",
+  "minimumReleaseAge": "2 days",
   "nix": {
     "enabled": true
   },
-  "groupName": "all dependencies",
-  "groupSlug": "all",
-  "separateMajorMinor": false,
-  "separateMinorPatch": false,
-  "separateMultipleMajor": false,
   "automerge": true,
   "automergeType": "pr",
   "automergeStrategy": "squash",
   "platformAutomerge": true,
   "rebaseWhen": "behind-base-branch",
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": [
+      "at any time"
+    ]
+  },
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": true,
     "schedule": [
       "before 5am on monday"
     ],
-    "groupName": "all dependencies",
+    "groupName": "all non-workflow dependencies",
     "groupSlug": "all"
   },
   "packageRules": [
+    {
+      "description": "Group all non-major non-workflow dependencies into one weekly automerge PR.",
+      "matchPackageNames": [
+        "*"
+      ],
+      "groupName": "all non-workflow dependencies",
+      "groupSlug": "all",
+      "automerge": true
+    },
     {
       "description": "Preserve Python SDK requires-python floor instead of bumping minimum supported Python.",
       "matchDepTypes": [
@@ -43,11 +54,33 @@
       "enabled": false
     },
     {
-      "description": "Disable automated GitHub Actions workflow edits (protected by shac automated_pr_blast_radius).",
+      "description": "Disable routine Renovate npm override rewrites to prevent npm EOVERRIDE; managed via vulnerabilityAlerts and lockFileMaintenance.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepTypes": [
+        "overrides"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Group SHA-pinned GitHub Actions updates into a dedicated weekly human-reviewed PR (protected by shac automated_pr_blast_radius).",
       "matchManagers": [
         "github-actions"
       ],
-      "enabled": false
+      "enabled": true,
+      "groupName": "github-actions",
+      "groupSlug": "github-actions",
+      "automerge": false
+    },
+    {
+      "description": "Require human review on major semver updates.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "major dependencies",
+      "groupSlug": "major-all",
+      "automerge": false
     }
   ]
 }

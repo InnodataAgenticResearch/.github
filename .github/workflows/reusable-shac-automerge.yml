@@ -28,6 +28,11 @@ on:
         required: false
         type: string
         default: ""
+      verify_cmd:
+        description: "Optional extra Nix package/binary verification shell command before shac-mcp"
+        required: false
+        type: string
+        default: ""
     secrets:
       REVIEWER_APP_PRIVATE_KEY:
         required: false
@@ -38,7 +43,7 @@ permissions: {}
 
 jobs:
   policy-verify:
-    name: Verify automated PR via shac-mcp v0.5.0
+    name: Verify automated PR via shac-mcp
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -46,6 +51,7 @@ jobs:
     outputs:
       pr_number: ${{ steps.meta.outputs.pr_number }}
       ci_conclusion: ${{ steps.meta.outputs.ci_conclusion }}
+      automerge_disabled: ${{ steps.meta.outputs.automerge_disabled }}
       policy_ok: ${{ steps.verify.outputs.policy_ok }}
     steps:
       - name: Resolve automated PR metadata
@@ -60,47 +66,67 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${INPUT_PR}" ]]; then
-            PR_JSON="$(gh pr view "${INPUT_PR}" --json number,headRefOid)"
+            PR_JSON="$(gh pr view "${INPUT_PR}" --json number,headRefOid,headRefName,body)"
             PR_NUM="$(printf '%s' "${PR_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["number"])')"
             SHA="$(printf '%s' "${PR_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["headRefOid"])')"
             CONCL="success"
+            AUTOMERGE_DISABLED="false"
           else
             PR_NUM="$(gh pr list --head "${HEAD_BRANCH}" --state open --json number,headRefOid --jq ".[] | select(.headRefOid == \"${HEAD_SHA}\") | .number" | head -n 1)"
             SHA="${HEAD_SHA}"
             CONCL="${CI_CONCLUSION}"
+            if [[ -n "${PR_NUM}" ]]; then
+              PR_JSON="$(gh pr view "${PR_NUM}" --json headRefName,body)"
+              AUTOMERGE_DISABLED="$(printf '%s' "${PR_JSON}" | python3 -c 'import json,sys; d=json.load(sys.stdin); b=d.get("body") or ""; h=d.get("headRefName") or ""; print("true" if ("**Automerge**: Disabled by config" in b or h.startswith("renovate/major-") or h.startswith("renovate/github-actions")) else "false")')"
+            else
+              AUTOMERGE_DISABLED="false"
+            fi
+          fi
+          if [[ "${AUTOMERGE_DISABLED}" == "true" ]]; then
+            echo "Automerge is disabled by Renovate config for PR #${PR_NUM}; skipping unattended auto-merge and awaiting human review."
           fi
           echo "pr_number=${PR_NUM}" >> "${GITHUB_OUTPUT}"
           echo "head_sha=${SHA}" >> "${GITHUB_OUTPUT}"
           echo "ci_conclusion=${CONCL}" >> "${GITHUB_OUTPUT}"
+          echo "automerge_disabled=${AUTOMERGE_DISABLED}" >> "${GITHUB_OUTPUT}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.meta.outputs.pr_number != ''
+        if: steps.meta.outputs.pr_number != '' && steps.meta.outputs.automerge_disabled != 'true'
         with:
           ref: ${{ steps.meta.outputs.head_sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        if: steps.meta.outputs.pr_number != ''
+        if: steps.meta.outputs.pr_number != '' && steps.meta.outputs.automerge_disabled != 'true'
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        if: steps.meta.outputs.pr_number != ''
+        if: steps.meta.outputs.pr_number != '' && steps.meta.outputs.automerge_disabled != 'true'
 
       - name: Enforce shac-mcp MCP policy gate (diff-scoped automated_pr=true + full check)
         id: verify
-        if: steps.meta.outputs.pr_number != ''
+        if: steps.meta.outputs.pr_number != '' && steps.meta.outputs.automerge_disabled != 'true'
+        env:
+          VERIFY_CMD: ${{ inputs.verify_cmd }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin main:refs/remotes/origin/main
-          SHAC_MCP_OUT="$(nix build github:InnodataAgenticResearch/shac-mcp#shac-mcp --no-link --print-out-paths)"
+          if nix eval --raw .#shac-mcp.drvPath >/dev/null 2>&1; then
+            SHAC_MCP_OUT="$(nix build .#shac-mcp --no-link --print-out-paths)"
+          else
+            SHAC_MCP_OUT="$(nix build github:InnodataAgenticResearch/shac-mcp/5020543b01eabcbfc6bac8b011f3cc286f73f4e7#shac-mcp --no-link --print-out-paths)"
+          fi
+          if [[ -n "${VERIFY_CMD}" ]]; then
+            bash -euo pipefail -c "${VERIFY_CMD}"
+          fi
           RESP="$(printf '%s\n%s\n%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shac_check","arguments":{"all_files":false,"diff_base":"origin/main","no_untracked":true,"run_tests":false,"vars":{"automated_pr":"true"}}}}' \
             '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"shac_check","arguments":{"all_files":true,"no_untracked":true,"run_tests":true}}}' \
-            | "${SHAC_MCP_OUT}/bin/shac-mcp")"
+            | nix develop -c "${SHAC_MCP_OUT}/bin/shac-mcp")"
           printf '%s\n' "${RESP}" | python3 -c '
           import json, sys
           lines = [json.loads(l) for l in sys.stdin if l.strip()]
@@ -119,6 +145,7 @@ jobs:
     needs: policy-verify
     if: >-
       needs.policy-verify.outputs.pr_number != '' &&
+      needs.policy-verify.outputs.automerge_disabled != 'true' &&
       needs.policy-verify.outputs.ci_conclusion == 'success' &&
       needs.policy-verify.outputs.policy_ok == 'true'
     runs-on: ubuntu-26.04
@@ -167,6 +194,7 @@ jobs:
     if: >-
       always() &&
       needs.policy-verify.outputs.pr_number != '' &&
+      needs.policy-verify.outputs.automerge_disabled != 'true' &&
       (
         needs.policy-verify.outputs.ci_conclusion != 'success' ||
         needs.policy-verify.outputs.policy_ok != 'true'
