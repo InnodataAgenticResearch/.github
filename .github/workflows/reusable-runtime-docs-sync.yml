@@ -40,7 +40,11 @@ jobs:
           DESIGN_FILE: ${{ inputs.design_file }}
         run: |
           set -euo pipefail
-          SHAC_MCP_OUT="$(nix build github:InnodataAgenticResearch/shac-mcp#shac-mcp --no-link --print-out-paths)"
+          if nix eval --raw .#shac-mcp.drvPath >/dev/null 2>&1; then
+            SHAC_MCP_OUT="$(nix build .#shac-mcp --no-link --print-out-paths)"
+          else
+            SHAC_MCP_OUT="$(nix build github:InnodataAgenticResearch/shac-mcp/16242a8bcc7017c55e1f2bdb73002a646172e805#shac-mcp --no-link --print-out-paths)"
+          fi
           REQ="$(python3 -c 'import json, os; print(json.dumps({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shac_sync_docs","arguments":{"agents_file":os.environ["AGENTS_FILE"],"design_file":os.environ["DESIGN_FILE"],"check_only":True}}}))')"
           RESP="$(printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' "${REQ}" | "${SHAC_MCP_OUT}/bin/shac-mcp")"
           printf '%s\n' "${RESP}" | python3 -c '

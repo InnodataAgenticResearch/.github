@@ -14,6 +14,7 @@ load(
     "no_unexplained_pragma_or_disable",
     "no_unittest_mock_in_tests",
     "no_unpinned_github_actions",
+    "no_unpinned_workflow_flake_refs",
     "no_unsafe_renovate_runner_config",
 )
 
@@ -24,6 +25,16 @@ def test_no_unpinned_github_actions():
     asserts.eq(len(bad.findings), 1)
     good = testing.run(no_unpinned_github_actions, files = {
         ".github/workflows/ci.yml": "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n  - uses: ./.github/workflows/reusable-trivy.yml\n",
+    })
+    asserts.eq(good.findings, ())
+
+def test_no_unpinned_workflow_flake_refs():
+    bad = testing.run(no_unpinned_workflow_flake_refs, files = {
+        ".github/workflows/sync.yml": 'run: nix build github:InnodataAgenticResearch/shac-mcp#shac-mcp\n',
+    })
+    asserts.eq(len(bad.findings), 1)
+    good = testing.run(no_unpinned_workflow_flake_refs, files = {
+        ".github/workflows/sync.yml": 'run: nix build github:InnodataAgenticResearch/shac-mcp/16242a8bcc7017c55e1f2bdb73002a646172e805#shac-mcp\n',
     })
     asserts.eq(good.findings, ())
 
