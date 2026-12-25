@@ -80,7 +80,7 @@ jobs:
             export RENOVATE_DRY_RUN="${DRY_RUN_INPUT}"
           fi
           if [[ -f flake.lock ]]; then
-            nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#git -c renovate
+            nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#uv nixpkgs#git -c renovate
           else
-            nix shell nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#git -c renovate
+            nix shell nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#uv nixpkgs#git -c renovate
           fi
