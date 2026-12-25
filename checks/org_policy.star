@@ -41,6 +41,27 @@ def no_unpinned_github_actions(ctx):
                     message = "GitHub Action '%s' must be pinned to a full 40-character commit SHA." % ref,
                 )
 
+def no_unpinned_workflow_flake_refs(ctx):
+    """Every `github:<owner>/<repo>` Nix flake reference in `.github/workflows/*.yml` must pin a 40-char SHA."""
+    for path in ctx.scm.affected_files():
+        if not path.startswith(".github/workflows/") or not (path.endswith(".yml") or path.endswith(".yaml")):
+            continue
+        lines = str(ctx.io.read_file(path)).splitlines()
+        for idx, line in enumerate(lines, 1):
+            if ctx.re.match(r"^\s*#", line):
+                continue
+            m = ctx.re.match(r".*(github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[^\s\"'#]+)?(?:#[^\s\"']+)?).*", line)
+            if not m:
+                continue
+            flake_ref = m.groups[1]
+            if not ctx.re.match(r"^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}(?:#.+)?$", flake_ref):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Workflow Nix flake reference '%s' must pin a full 40-character commit SHA." % flake_ref,
+                )
+
 def no_secrets_in_workflow_if_conditionals(ctx):
     """Forbid `secrets.*` inside GitHub Actions `if:` expressions (rejected at workflow parse time)."""
     for path in ctx.scm.affected_files():
@@ -283,6 +304,7 @@ def automated_pr_blast_radius(ctx):
 def register_org_policy_checks():
     for impl in [
         no_unpinned_github_actions,
+        no_unpinned_workflow_flake_refs,
         no_secrets_in_workflow_if_conditionals,
         no_unsafe_renovate_runner_config,
         no_secrets_or_env_files,
