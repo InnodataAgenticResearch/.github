@@ -1,0 +1,61 @@
+name: Reusable Public PR Metadata Hygiene
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  pr-metadata-hygiene:
+    name: Public PR Title & Commit Hygiene
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Reject internal tracker IDs in public PR titles and commits
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          pattern = re.compile(
+              r"\b(INN-[0-9]+|makor-(?:[a-z]*[0-9][a-z0-9]{1,4}|[a-z]{3,4}\.[0-9]+)(?:\.[0-9]+)*)\b"
+          )
+          violations: list[str] = []
+
+          title = os.environ.get("PR_TITLE", "")
+          for match in pattern.finditer(title):
+              violations.append(f"PR title references internal tracker ID '{match.group(1)}': {title!r}")
+
+          repo = os.environ["GH_REPO"]
+          pr_num = os.environ["PR_NUMBER"]
+          commits_raw = subprocess.check_output(
+              ["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr_num}/commits"],
+              text=True,
+          )
+          for page in json.loads(f"[{commits_raw.replace('][', '],[')}]"):
+              for item in page:
+                  sha = item.get("sha", "")[:8]
+                  subject = (item.get("commit", {}).get("message", "") or "").splitlines()[0]
+                  for match in pattern.finditer(subject):
+                      violations.append(
+                          f"Commit {sha} subject references internal tracker ID '{match.group(1)}': {subject!r}"
+                      )
+
+          if violations:
+              for v in violations:
+                  print(f"::error::{v}", file=sys.stderr)
+              sys.exit(1)
+          print("Public PR title and commit subjects are free of internal tracker references.")
+          PY

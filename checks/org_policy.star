@@ -13,6 +13,13 @@ _PROTECTED_AUTOMATED_PR_EXACT_PATHS = (
     ".trivyignore.yaml",
 )
 
+_POLICY_SOURCE_PATHS = (
+    "checks/org_policy.star",
+    "checks/org_policy_test.star",
+    "checks/policy.star",
+    "checks/policy_test.star",
+)
+
 def no_unpinned_github_actions(ctx):
     """Every external `uses:` in `.github/workflows/*.yml` must pin a 40-char commit SHA."""
     for path in ctx.scm.affected_files():
@@ -158,6 +165,22 @@ def no_hermes_md(ctx):
                 message = "Use canonical AGENTS.md instead of HERMES.md/.hermes.md.",
             )
 
+def no_internal_tracker_refs(ctx):
+    """Forbid internal Linear (`INN-NNN`) or Beads (`makor-<id>`) tracker IDs in public repo files."""
+    for path in ctx.scm.affected_files():
+        if path in _POLICY_SOURCE_PATHS:
+            continue
+        lines = str(ctx.io.read_file(path)).splitlines()
+        for idx, line in enumerate(lines, 1):
+            m = ctx.re.match(r".*\b(INN-[0-9]+|makor-(?:[a-z]*[0-9][a-z0-9]{1,4}|[a-z]{3,4}\.[0-9]+)(?:\.[0-9]+)*)\b.*", line)
+            if m:
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Do not reference internal tracker ID '%s' in public repository files." % m.groups[1],
+                )
+
 def gate_integrity_invariants(ctx):
     """Block weakening of `shac.textproto` isolation, 100% coverage floor, or Trivy hard-fail."""
     st_shac = ctx.io.stat("shac.textproto")
@@ -216,6 +239,7 @@ def register_org_policy_checks():
         no_shell_true,
         no_heap_limit_bandaids,
         no_hermes_md,
+        no_internal_tracker_refs,
         gate_integrity_invariants,
         automated_pr_blast_radius,
     ]:
