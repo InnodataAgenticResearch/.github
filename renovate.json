@@ -12,7 +12,7 @@
   "prHourlyLimit": 2,
   "prConcurrentLimit": 5,
   "rangeStrategy": "bump",
-  "minimumReleaseAge": "1 day",
+  "minimumReleaseAge": "2 days",
   "nix": {
     "enabled": true
   },
@@ -50,6 +50,16 @@
       "description": "Preserve Python SDK requires-python floor instead of bumping minimum supported Python.",
       "matchDepTypes": [
         "requires-python"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Disable routine Renovate npm override rewrites to prevent npm EOVERRIDE; managed via vulnerabilityAlerts and lockFileMaintenance.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepTypes": [
+        "overrides"
       ],
       "enabled": false
     },

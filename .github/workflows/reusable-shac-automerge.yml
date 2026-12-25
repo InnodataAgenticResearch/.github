@@ -28,6 +28,11 @@ on:
         required: false
         type: string
         default: ""
+      verify_cmd:
+        description: "Optional extra Nix package/binary verification shell command before shac-mcp"
+        required: false
+        type: string
+        default: ""
     secrets:
       REVIEWER_APP_PRIVATE_KEY:
         required: false
@@ -104,15 +109,24 @@ jobs:
       - name: Enforce shac-mcp MCP policy gate (diff-scoped automated_pr=true + full check)
         id: verify
         if: steps.meta.outputs.pr_number != '' && steps.meta.outputs.automerge_disabled != 'true'
+        env:
+          VERIFY_CMD: ${{ inputs.verify_cmd }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin main:refs/remotes/origin/main
-          SHAC_MCP_OUT="$(nix build github:InnodataAgenticResearch/shac-mcp#shac-mcp --no-link --print-out-paths)"
+          if nix eval --raw .#shac-mcp.drvPath >/dev/null 2>&1; then
+            SHAC_MCP_OUT="$(nix build .#shac-mcp --no-link --print-out-paths)"
+          else
+            SHAC_MCP_OUT="$(nix build github:InnodataAgenticResearch/shac-mcp/5020543b01eabcbfc6bac8b011f3cc286f73f4e7#shac-mcp --no-link --print-out-paths)"
+          fi
+          if [[ -n "${VERIFY_CMD}" ]]; then
+            bash -euo pipefail -c "${VERIFY_CMD}"
+          fi
           RESP="$(printf '%s\n%s\n%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shac_check","arguments":{"all_files":false,"diff_base":"origin/main","no_untracked":true,"run_tests":false,"vars":{"automated_pr":"true"}}}}' \
             '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"shac_check","arguments":{"all_files":true,"no_untracked":true,"run_tests":true}}}' \
-            | "${SHAC_MCP_OUT}/bin/shac-mcp")"
+            | nix develop -c "${SHAC_MCP_OUT}/bin/shac-mcp")"
           printf '%s\n' "${RESP}" | python3 -c '
           import json, sys
           lines = [json.loads(l) for l in sys.stdin if l.strip()]
