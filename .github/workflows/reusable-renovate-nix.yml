@@ -70,10 +70,13 @@ jobs:
       - name: Run Renovate on Nix-enabled host
         env:
           LOG_LEVEL: info
+          NODE_OPTIONS: "--dns-result-order=ipv4first"
           RENOVATE_TOKEN: ${{ steps.auth.outputs.token }}
+          RENOVATE_ENDPOINT: "https://api.github.com/"
+          RENOVATE_AUTODISCOVER: "false"
           RENOVATE_REPOSITORIES: ${{ github.repository }}
           RENOVATE_ALLOWED_COMMANDS: ${{ inputs.allowed_commands }}
-          RENOVATE_FORK_PROCESSING: "disabled"
+          RENOVATE_FORK_PROCESSING: "enabled"
           RENOVATE_EXPOSE_ALL_ENV: "false"
           RENOVATE_INTERNAL_HOST_ACCESS: "block"
           RENOVATE_GIT_AUTHOR: "Innodata Renovate Bot <29139614+renovate[bot]@users.noreply.github.com>"
@@ -83,8 +86,20 @@ jobs:
           if [[ -n "${DRY_RUN_INPUT}" ]]; then
             export RENOVATE_DRY_RUN="${DRY_RUN_INPUT}"
           fi
-          if [[ -f flake.lock ]]; then
-            nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#uv nixpkgs#git -c renovate
-          else
-            nix shell nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#uv nixpkgs#git -c renovate
-          fi
+          rc=0
+          for attempt in 1 2 3; do
+            rc=0
+            if [[ -f flake.lock ]]; then
+              nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#uv nixpkgs#git -c renovate || rc=$?
+            else
+              nix shell nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#uv nixpkgs#git -c renovate || rc=$?
+            fi
+            if [[ "${rc}" -eq 0 ]]; then
+              exit 0
+            fi
+            if [[ "${attempt}" -lt 3 ]]; then
+              echo "::warning::Renovate attempt ${attempt}/3 exited with status ${rc}; retrying after $((attempt * 5))s backoff..." >&2
+              sleep "$((attempt * 5))"
+            fi
+          done
+          exit "${rc}"

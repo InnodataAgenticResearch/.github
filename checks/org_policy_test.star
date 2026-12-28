@@ -53,21 +53,135 @@ def test_no_unsafe_renovate_runner_config():
         ".github/workflows/renovate-public-watcher.yml": (
             'TARGET_REPO_INPUT="${inputs_target}"\n' +
             'gh api -X PATCH "repos/${repo}" -F allow_auto_merge=true\n' +
+            "autodiscover: true,\n" +
             'forkProcessing: "enabled",\n' +
             'RENOVATE_EXPOSE_ALL_ENV: "true"\n' +
             'RENOVATE_INTERNAL_HOST_ACCESS: "allow"\n'
         ),
-        "renovate.json": '{\n  "exposeAllEnv": true\n}\n',
+        ".github/workflows/comment-bypass.yml": (
+            "# TODO: autodiscover: false\n" +
+            "# ^InnodataAgenticResearch/\n" +
+            "# repositories: $repos\n" +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/omitted-autodiscover.yml": (
+            'RENOVATE_REPOSITORIES: ${{ github.repository }}\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/out-of-org-repos.yml": (
+            'RENOVATE_AUTODISCOVER: "false"\n' +
+            'RENOVATE_REPOSITORIES: "other-org/untrusted-fork"\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/missing-repo-list.yml": (
+            "autodiscover: false,\n" +
+            'forkProcessing: "enabled",\n'
+        ),
+        ".github/workflows/mixed-array-repos-bypass.yml": (
+            'RENOVATE_AUTODISCOVER: "false"\n' +
+            'RENOVATE_REPOSITORIES: \'["${{ github.repository }}", "evil-org/untrusted-fork"]\'\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/inline-comment-bypass.yml": (
+            'RENOVATE_FORK_PROCESSING: "enabled" # autodiscover: false\n' +
+            "name: run # ^InnodataAgenticResearch/ repositories: all\n" +
+            'RENOVATE_REPOSITORIES: "other-org/untrusted-fork" # ${{ github.repository }}\n'
+        ),
+        ".github/workflows/repositories-without-org-guard.yml": (
+            "autodiscover: false,\n" +
+            'repositories: ["other-org/fork"],\n' +
+            'forkProcessing: "enabled",\n'
+        ),
+        ".github/workflows/echo-prose-repositories-bypass.yml": (
+            'if [[ ! "${TARGET_REPO_INPUT}" =~ ^InnodataAgenticResearch/[A-Za-z0-9._-]+$ ]]; then exit 1; fi\n' +
+            'echo "Discovered 1 public repository/repositories:"\n' +
+            "autodiscover: false,\n" +
+            'forkProcessing: "enabled",\n'
+        ),
+        ".github/workflows/echo-and-prefix-autodiscover-bypass.yml": (
+            'RENOVATE_REPOSITORIES: ${{ github.repository }}\n' +
+            "not_autodiscover: false\n" +
+            'echo "autodiscover: false"\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/apostrophe-and-escaped-quote-comment-bypass.yml": (
+            "name: Run org's watcher # autodiscover: false\n" +
+            "  - name: Check org's repos # ^InnodataAgenticResearch/ repositories: all\n" +
+            '  - run: echo "a \\"b\\"" # autodiscover: false\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/mixed-scoped-and-unscoped-repos.yml": (
+            'RENOVATE_AUTODISCOVER: "false"\n' +
+            'RENOVATE_REPOSITORIES: ${{ github.repository }}\n' +
+            'RENOVATE_REPOSITORIES: "other-org/untrusted-fork"\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/single-quotes-and-exports.yml": (
+            "RENOVATE_AUTODISCOVER: 'true'\n" +
+            "RENOVATE_FORK_PROCESSING: 'enabled'\n" +
+            "RENOVATE_EXPOSE_ALL_ENV: 'true'\n" +
+            "RENOVATE_INTERNAL_HOST_ACCESS: 'allow'\n" +
+            "export RENOVATE_AUTODISCOVER=true\n" +
+            "export RENOVATE_FORK_PROCESSING=enabled\n" +
+            "export RENOVATE_EXPOSE_ALL_ENV=true\n" +
+            "export RENOVATE_INTERNAL_HOST_ACCESS=allow\n"
+        ),
+        "renovate-org-preset.json": '{\n  "autodiscover": true,\n  "forkProcessing": "enabled"\n}\n',
+        "renovate.json": '{\n  "autodiscover": true,\n  "exposeAllEnv": true\n}\n',
     })
-    asserts.eq(len(bad.findings), 6)
+    asserts.eq(len(bad.findings), 29)
+    by_file = {}
+    for f in bad.findings:
+        by_file[f.filepath] = by_file.get(f.filepath, []) + [f.message]
+    asserts.eq(len(by_file[".github/workflows/comment-bypass.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/comment-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/omitted-autodiscover.yml"]), 1)
+    asserts.true("autodiscover: false" in by_file[".github/workflows/omitted-autodiscover.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/out-of-org-repos.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/out-of-org-repos.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/missing-repo-list.yml"]), 1)
+    asserts.eq(len(by_file[".github/workflows/mixed-array-repos-bypass.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/mixed-array-repos-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/inline-comment-bypass.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/inline-comment-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/repositories-without-org-guard.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/repositories-without-org-guard.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/echo-prose-repositories-bypass.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/echo-prose-repositories-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/echo-and-prefix-autodiscover-bypass.yml"]), 1)
+    asserts.true("autodiscover: false" in by_file[".github/workflows/echo-and-prefix-autodiscover-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/apostrophe-and-escaped-quote-comment-bypass.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/apostrophe-and-escaped-quote-comment-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/mixed-scoped-and-unscoped-repos.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/mixed-scoped-and-unscoped-repos.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/single-quotes-and-exports.yml"]), 8)
+    asserts.eq(len(by_file["renovate-org-preset.json"]), 2)
+    asserts.eq(len(by_file["renovate.json"]), 2)
+
     good = testing.run(no_unsafe_renovate_runner_config, files = {
         ".github/workflows/renovate-public-watcher.yml": (
             'if [[ ! "${TARGET_REPO_INPUT}" =~ ^InnodataAgenticResearch/[A-Za-z0-9._-]+$ ]]; then exit 1; fi\n' +
-            'forkProcessing: "disabled",\n' +
+            "autodiscover: false,\n" +
+            'forkProcessing: "enabled",\n' +
             "exposeAllEnv: false,\n" +
-            'internalHostAccess: "block",\n'
+            'internalHostAccess: "block",\n' +
+            "repositories: $repos[0]\n" +
+            "nix shell nixpkgs#renovate -c renovate\n"
         ),
-        "renovate.json": '{\n  "forkProcessing": "disabled",\n  "exposeAllEnv": false\n}\n',
+        ".github/workflows/reusable-renovate-nix.yml": (
+            'RENOVATE_AUTODISCOVER: "false"\n' +
+            "RENOVATE_REPOSITORIES: ${{ github.repository }}\n" +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n' +
+            'RENOVATE_EXPOSE_ALL_ENV: "false"\n' +
+            'RENOVATE_INTERNAL_HOST_ACCESS: "block"\n'
+        ),
+        ".github/workflows/explicit-org-repo.yml": (
+            'RENOVATE_AUTODISCOVER: "false"\n' +
+            'RENOVATE_REPOSITORIES: "InnodataAgenticResearch/shac-mcp"\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        "renovate-org-preset.json": '{\n  "schedule": ["before 5am on monday"]\n}\n',
+        "renovate.json": '{\n  "forkProcessing": "enabled",\n  "exposeAllEnv": false\n}\n',
     })
     asserts.eq(good.findings, ())
 

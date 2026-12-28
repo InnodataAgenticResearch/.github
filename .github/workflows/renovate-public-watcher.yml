@@ -127,9 +127,11 @@ jobs:
 
           jq -n --slurpfile repos /tmp/renovate-repo-entries.json '{
             platform: "github",
+            endpoint: "https://api.github.com/",
+            autodiscover: false,
             onboarding: false,
             requireConfig: "optional",
-            forkProcessing: "disabled",
+            forkProcessing: "enabled",
             exposeAllEnv: false,
             internalHostAccess: "block",
             gitAuthor: "Innodata Renovate Bot <29139614+renovate[bot]@users.noreply.github.com>",
@@ -151,6 +153,7 @@ jobs:
       - name: Run Renovate across all public InnodataAgenticResearch repositories
         env:
           LOG_LEVEL: info
+          NODE_OPTIONS: "--dns-result-order=ipv4first"
           RENOVATE_TOKEN: ${{ steps.auth.outputs.token }}
           RENOVATE_CONFIG_FILE: /tmp/renovate-public-repos.config.json
           DRY_RUN_INPUT: ${{ inputs.dry_run }}
@@ -159,4 +162,16 @@ jobs:
           if [[ -n "${DRY_RUN_INPUT}" ]]; then
             export RENOVATE_DRY_RUN="${DRY_RUN_INPUT}"
           fi
-          nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#pnpm nixpkgs#uv nixpkgs#git -c renovate
+          rc=0
+          for attempt in 1 2 3; do
+            rc=0
+            nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#pnpm nixpkgs#uv nixpkgs#git -c renovate || rc=$?
+            if [[ "${rc}" -eq 0 ]]; then
+              exit 0
+            fi
+            if [[ "${attempt}" -lt 3 ]]; then
+              echo "::warning::Renovate attempt ${attempt}/3 exited with status ${rc}; retrying after $((attempt * 5))s backoff..." >&2
+              sleep "$((attempt * 5))"
+            fi
+          done
+          exit "${rc}"

@@ -77,44 +77,110 @@ def no_secrets_in_workflow_if_conditionals(ctx):
                     message = "GitHub Actions forbids `secrets.*` directly in `if:` conditionals; gate on `vars.*` or job `env:` instead.",
                 )
 
+def _strip_inline_comment(raw_line):
+    """Strip full-line or quote-aware trailing YAML/shell '#...' comments while preserving tokens like nixpkgs#renovate."""
+    stripped = raw_line.lstrip()
+    if stripped.startswith("#"):
+        return ""
+    in_sq = False
+    in_dq = False
+    escaped = False
+    for i in range(len(raw_line)):
+        ch = raw_line[i]
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_dq:
+            escaped = True
+            continue
+        if ch == "'" and not in_dq:
+            if in_sq or i == 0 or raw_line[i - 1] in (" ", "\t", ":", "=", ",", "[", "(", "{"):
+                in_sq = not in_sq
+        elif ch == '"' and not in_sq:
+            in_dq = not in_dq
+        elif ch == "#" and not in_sq and not in_dq:
+            if raw_line[i - 1] in (" ", "\t"):
+                return raw_line[:i].rstrip()
+    return raw_line.rstrip()
+
 def no_unsafe_renovate_runner_config(ctx):
     """Block credential-exposure settings in self-hosted Renovate workflows and presets."""
     for path in ctx.scm.affected_files():
         is_wf = path.startswith(".github/workflows/") and (path.endswith(".yml") or path.endswith(".yaml"))
         name = path.rsplit("/", 1)[-1]
-        is_renovate_cfg = name in (
+        is_shared_preset = name == "renovate-org-preset.json"
+        is_renovate_cfg = is_shared_preset or name in (
             "renovate.json",
             "renovate.json5",
             ".renovaterc",
             ".renovaterc.json",
-            "renovate-org-preset.json",
         )
         if not (is_wf or is_renovate_cfg):
             continue
         text = str(ctx.io.read_file(path))
-        if is_wf and "TARGET_REPO_INPUT" in text and "^InnodataAgenticResearch/" not in text:
+        lines = text.splitlines()
+        active_lines = []
+        has_target_repo_input = False
+        has_org_prefix_guard = False
+        has_autodiscover_false = False
+        has_repositories_key = False
+        has_scoped_renovate_repos_env = False
+        has_unscoped_renovate_repos_env = False
+        for idx, raw_line in enumerate(lines, 1):
+            clean_line = _strip_inline_comment(raw_line) if is_wf else raw_line.rstrip()
+            if not clean_line.strip():
+                continue
+            active_lines.append((idx, clean_line))
+            if "TARGET_REPO_INPUT" in clean_line:
+                has_target_repo_input = True
+            if "^InnodataAgenticResearch/" in clean_line:
+                has_org_prefix_guard = True
+            if ctx.re.match(r'^\s*(export\s+)?("autodiscover"|autodiscover|RENOVATE_AUTODISCOVER)\s*[:=]\s*[\'"]?false[\'"]?\s*,?\s*$', clean_line):
+                has_autodiscover_false = True
+            if ctx.re.match(r'^\s*("repositories"|repositories)\s*:\s*\S+.*', clean_line):
+                has_repositories_key = True
+            if ctx.re.match(r'^\s*(export\s+)?RENOVATE_REPOSITORIES\s*[:=]\s*.*', clean_line):
+                if (
+                    ctx.re.match(r'^\s*(export\s+)?RENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?\$\{\{\s*github\.repository\s*\}\}[\'"]?\s*$', clean_line) or
+                    ctx.re.match(r'^\s*(export\s+)?RENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?InnodataAgenticResearch/[A-Za-z0-9._-]+[\'"]?\s*$', clean_line)
+                ):
+                    has_scoped_renovate_repos_env = True
+                else:
+                    has_unscoped_renovate_repos_env = True
+        if is_wf and has_target_repo_input and not has_org_prefix_guard:
             ctx.emit.finding(
                 level = "error",
                 filepath = path,
                 message = "Workflows accepting TARGET_REPO_INPUT must enforce '^InnodataAgenticResearch/' org-prefix validation before invoking gh api or Renovate.",
             )
-        lines = text.splitlines()
-        for idx, line in enumerate(lines, 1):
-            if ctx.re.match(r'.*("forkProcessing"|forkProcessing|RENOVATE_FORK_PROCESSING)\s*:\s*"?(enabled|true)"?\b.*', line):
+        has_org_scoped_repo_list = (
+            not has_unscoped_renovate_repos_env and
+            (has_scoped_renovate_repos_env or (has_repositories_key and has_org_prefix_guard))
+        )
+        has_unscoped_fork_processing = is_wf and not (has_autodiscover_false and has_org_scoped_repo_list)
+        for idx, line in active_lines:
+            if ctx.re.match(r'.*("autodiscover"|autodiscover|RENOVATE_AUTODISCOVER)\s*[:=]\s*[\'"]?true[\'"]?\b.*', line):
                 ctx.emit.finding(
                     level = "error",
                     filepath = path,
                     line = idx,
-                    message = "Self-hosted Renovate must keep forkProcessing disabled so forks cannot execute postUpgradeTasks or access runner tokens.",
+                    message = "Self-hosted Renovate must keep autodiscover disabled and use an explicit InnodataAgenticResearch repository allowlist.",
                 )
-            if ctx.re.match(r'.*("exposeAllEnv"|exposeAllEnv|RENOVATE_EXPOSE_ALL_ENV)\s*:\s*"?true"?\b.*', line):
+            if (is_shared_preset or has_unscoped_fork_processing) and ctx.re.match(r'.*("forkProcessing"|forkProcessing|RENOVATE_FORK_PROCESSING)\s*[:=]\s*[\'"]?(enabled|true)[\'"]?\b.*', line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Workflows enabling forkProcessing must explicitly set autodiscover: false with an org-scoped repository list, and shared presets must not force global forkProcessing.",
+                )
+            if ctx.re.match(r'.*("exposeAllEnv"|exposeAllEnv|RENOVATE_EXPOSE_ALL_ENV)\s*[:=]\s*[\'"]?true[\'"]?\b.*', line):
                 ctx.emit.finding(
                     level = "error",
                     filepath = path,
                     line = idx,
                     message = "Self-hosted Renovate must never set exposeAllEnv=true; keep runner secrets isolated from postUpgradeTasks.",
                 )
-            if ctx.re.match(r'.*("internalHostAccess"|internalHostAccess|RENOVATE_INTERNAL_HOST_ACCESS)\s*:\s*"?allow"?\b.*', line):
+            if ctx.re.match(r'.*("internalHostAccess"|internalHostAccess|RENOVATE_INTERNAL_HOST_ACCESS)\s*[:=]\s*[\'"]?allow[\'"]?\b.*', line):
                 ctx.emit.finding(
                     level = "error",
                     filepath = path,
