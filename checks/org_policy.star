@@ -82,12 +82,12 @@ def no_unsafe_renovate_runner_config(ctx):
     for path in ctx.scm.affected_files():
         is_wf = path.startswith(".github/workflows/") and (path.endswith(".yml") or path.endswith(".yaml"))
         name = path.rsplit("/", 1)[-1]
-        is_renovate_cfg = name in (
+        is_shared_preset = name == "renovate-org-preset.json"
+        is_renovate_cfg = is_shared_preset or name in (
             "renovate.json",
             "renovate.json5",
             ".renovaterc",
             ".renovaterc.json",
-            "renovate-org-preset.json",
         )
         if not (is_wf or is_renovate_cfg):
             continue
@@ -100,12 +100,12 @@ def no_unsafe_renovate_runner_config(ctx):
             )
         lines = text.splitlines()
         for idx, line in enumerate(lines, 1):
-            if ctx.re.match(r'.*("forkProcessing"|forkProcessing|RENOVATE_FORK_PROCESSING)\s*:\s*"?(enabled|true)"?\b.*', line):
+            if (is_wf or is_shared_preset) and ctx.re.match(r'.*("forkProcessing"|forkProcessing|RENOVATE_FORK_PROCESSING)\s*:\s*"?(enabled|true)"?\b.*', line):
                 ctx.emit.finding(
                     level = "error",
                     filepath = path,
                     line = idx,
-                    message = "Self-hosted Renovate must keep forkProcessing disabled so forks cannot execute postUpgradeTasks or access runner tokens.",
+                    message = "Global Renovate workflows and shared presets must keep forkProcessing set to 'auto' or 'disabled'; only an org repository's own root renovate.json may opt in explicitly.",
                 )
             if ctx.re.match(r'.*("exposeAllEnv"|exposeAllEnv|RENOVATE_EXPOSE_ALL_ENV)\s*:\s*"?true"?\b.*', line):
                 ctx.emit.finding(

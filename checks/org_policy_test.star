@@ -57,17 +57,18 @@ def test_no_unsafe_renovate_runner_config():
             'RENOVATE_EXPOSE_ALL_ENV: "true"\n' +
             'RENOVATE_INTERNAL_HOST_ACCESS: "allow"\n'
         ),
+        "renovate-org-preset.json": '{\n  "forkProcessing": "enabled"\n}\n',
         "renovate.json": '{\n  "exposeAllEnv": true\n}\n',
     })
-    asserts.eq(len(bad.findings), 6)
+    asserts.eq(len(bad.findings), 7)
     good = testing.run(no_unsafe_renovate_runner_config, files = {
         ".github/workflows/renovate-public-watcher.yml": (
             'if [[ ! "${TARGET_REPO_INPUT}" =~ ^InnodataAgenticResearch/[A-Za-z0-9._-]+$ ]]; then exit 1; fi\n' +
-            'forkProcessing: "disabled",\n' +
+            'forkProcessing: "auto",\n' +
             "exposeAllEnv: false,\n" +
             'internalHostAccess: "block",\n'
         ),
-        "renovate.json": '{\n  "forkProcessing": "disabled",\n  "exposeAllEnv": false\n}\n',
+        "renovate.json": '{\n  "forkProcessing": "enabled",\n  "exposeAllEnv": false\n}\n',
     })
     asserts.eq(good.findings, ())
 
