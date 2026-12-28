@@ -162,13 +162,16 @@ jobs:
           if [[ -n "${DRY_RUN_INPUT}" ]]; then
             export RENOVATE_DRY_RUN="${DRY_RUN_INPUT}"
           fi
+          rc=0
           for attempt in 1 2 3; do
-            if nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#pnpm nixpkgs#uv nixpkgs#git -c renovate; then
+            rc=0
+            nix shell --inputs-from . nixpkgs#renovate nixpkgs#nodejs_22 nixpkgs#pnpm nixpkgs#uv nixpkgs#git -c renovate || rc=$?
+            if [[ "${rc}" -eq 0 ]]; then
               exit 0
             fi
             if [[ "${attempt}" -lt 3 ]]; then
-              echo "::warning::Renovate attempt ${attempt}/3 exited non-zero; retrying after $((attempt * 5))s backoff..." >&2
+              echo "::warning::Renovate attempt ${attempt}/3 exited with status ${rc}; retrying after $((attempt * 5))s backoff..." >&2
               sleep "$((attempt * 5))"
             fi
           done
-          exit 1
+          exit "${rc}"
