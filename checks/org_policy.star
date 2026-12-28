@@ -77,6 +77,31 @@ def no_secrets_in_workflow_if_conditionals(ctx):
                     message = "GitHub Actions forbids `secrets.*` directly in `if:` conditionals; gate on `vars.*` or job `env:` instead.",
                 )
 
+def _strip_inline_comment(raw_line):
+    """Strip full-line or quote-aware trailing YAML/shell '#...' comments while preserving tokens like nixpkgs#renovate."""
+    stripped = raw_line.lstrip()
+    if stripped.startswith("#"):
+        return ""
+    in_sq = False
+    in_dq = False
+    escaped = False
+    for i in range(len(raw_line)):
+        ch = raw_line[i]
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_dq:
+            escaped = True
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+        elif ch == '"' and not in_sq:
+            in_dq = not in_dq
+        elif ch == "#" and not in_sq and not in_dq:
+            if i == 0 or raw_line[i - 1] in (" ", "\t"):
+                return raw_line[:i].rstrip()
+    return raw_line.rstrip()
+
 def no_unsafe_renovate_runner_config(ctx):
     """Block credential-exposure settings in self-hosted Renovate workflows and presets."""
     for path in ctx.scm.affected_files():
@@ -101,22 +126,22 @@ def no_unsafe_renovate_runner_config(ctx):
         has_scoped_renovate_repos_env = False
         has_unscoped_renovate_repos_env = False
         for idx, raw_line in enumerate(lines, 1):
-            stripped = raw_line.lstrip()
-            if stripped.startswith("#"):
+            clean_line = _strip_inline_comment(raw_line) if is_wf else raw_line.rstrip()
+            if not clean_line.strip():
                 continue
-            active_lines.append((idx, raw_line))
-            if "TARGET_REPO_INPUT" in raw_line:
+            active_lines.append((idx, clean_line))
+            if "TARGET_REPO_INPUT" in clean_line:
                 has_target_repo_input = True
-            if "^InnodataAgenticResearch/" in raw_line:
+            if "^InnodataAgenticResearch/" in clean_line:
                 has_org_prefix_guard = True
-            if ctx.re.match(r'.*("autodiscover"|autodiscover|RENOVATE_AUTODISCOVER)\s*[:=]\s*[\'"]?false[\'"]?\b.*', raw_line):
+            if ctx.re.match(r'.*("autodiscover"|autodiscover|RENOVATE_AUTODISCOVER)\s*[:=]\s*[\'"]?false[\'"]?\b.*', clean_line):
                 has_autodiscover_false = True
-            if ctx.re.match(r'.*("repositories"|repositories)\s*:.*', raw_line):
+            if ctx.re.match(r'.*("repositories"|repositories)\s*:.*', clean_line):
                 has_repositories_key = True
-            if ctx.re.match(r'.*\bRENOVATE_REPOSITORIES\s*[:=]\s*.*', raw_line):
+            if ctx.re.match(r'.*\bRENOVATE_REPOSITORIES\s*[:=]\s*.*', clean_line):
                 if (
-                    "${{ github.repository }}" in raw_line or
-                    ctx.re.match(r'.*\bRENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?InnodataAgenticResearch/[A-Za-z0-9._-]+[\'"]?\s*$', raw_line)
+                    ctx.re.match(r'.*\bRENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?\$\{\{\s*github\.repository\s*\}\}[\'"]?\s*$', clean_line) or
+                    ctx.re.match(r'.*\bRENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?InnodataAgenticResearch/[A-Za-z0-9._-]+[\'"]?\s*$', clean_line)
                 ):
                     has_scoped_renovate_repos_env = True
                 else:
