@@ -131,7 +131,7 @@ jobs:
             autodiscover: false,
             onboarding: false,
             requireConfig: "optional",
-            forkProcessing: "auto",
+            forkProcessing: "enabled",
             exposeAllEnv: false,
             internalHostAccess: "block",
             gitAuthor: "Innodata Renovate Bot <29139614+renovate[bot]@users.noreply.github.com>",

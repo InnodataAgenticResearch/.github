@@ -53,6 +53,7 @@ def test_no_unsafe_renovate_runner_config():
         ".github/workflows/renovate-public-watcher.yml": (
             'TARGET_REPO_INPUT="${inputs_target}"\n' +
             'gh api -X PATCH "repos/${repo}" -F allow_auto_merge=true\n' +
+            "autodiscover: true,\n" +
             'forkProcessing: "enabled",\n' +
             'RENOVATE_EXPOSE_ALL_ENV: "true"\n' +
             'RENOVATE_INTERNAL_HOST_ACCESS: "allow"\n'
@@ -60,11 +61,12 @@ def test_no_unsafe_renovate_runner_config():
         "renovate-org-preset.json": '{\n  "forkProcessing": "enabled"\n}\n',
         "renovate.json": '{\n  "exposeAllEnv": true\n}\n',
     })
-    asserts.eq(len(bad.findings), 7)
+    asserts.eq(len(bad.findings), 8)
     good = testing.run(no_unsafe_renovate_runner_config, files = {
         ".github/workflows/renovate-public-watcher.yml": (
             'if [[ ! "${TARGET_REPO_INPUT}" =~ ^InnodataAgenticResearch/[A-Za-z0-9._-]+$ ]]; then exit 1; fi\n' +
-            'forkProcessing: "auto",\n' +
+            "autodiscover: false,\n" +
+            'forkProcessing: "enabled",\n' +
             "exposeAllEnv: false,\n" +
             'internalHostAccess: "block",\n'
         ),

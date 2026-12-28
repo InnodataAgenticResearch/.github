@@ -99,13 +99,21 @@ def no_unsafe_renovate_runner_config(ctx):
                 message = "Workflows accepting TARGET_REPO_INPUT must enforce '^InnodataAgenticResearch/' org-prefix validation before invoking gh api or Renovate.",
             )
         lines = text.splitlines()
+        has_unscoped_fork_processing = is_wf and ("autodiscover: false" not in text and 'RENOVATE_AUTODISCOVER: "false"' not in text)
         for idx, line in enumerate(lines, 1):
-            if (is_wf or is_shared_preset) and ctx.re.match(r'.*("forkProcessing"|forkProcessing|RENOVATE_FORK_PROCESSING)\s*:\s*"?(enabled|true)"?\b.*', line):
+            if ctx.re.match(r'.*("autodiscover"|autodiscover|RENOVATE_AUTODISCOVER)\s*:\s*"?true"?\b.*', line):
                 ctx.emit.finding(
                     level = "error",
                     filepath = path,
                     line = idx,
-                    message = "Global Renovate workflows and shared presets must keep forkProcessing set to 'auto' or 'disabled'; only an org repository's own root renovate.json may opt in explicitly.",
+                    message = "Self-hosted Renovate must keep autodiscover disabled and use an explicit InnodataAgenticResearch repository allowlist.",
+                )
+            if (is_shared_preset or has_unscoped_fork_processing) and ctx.re.match(r'.*("forkProcessing"|forkProcessing|RENOVATE_FORK_PROCESSING)\s*:\s*"?(enabled|true)"?\b.*', line):
+                ctx.emit.finding(
+                    level = "error",
+                    filepath = path,
+                    line = idx,
+                    message = "Workflows enabling forkProcessing must explicitly set autodiscover: false with an org-scoped repository list, and shared presets must not force global forkProcessing.",
                 )
             if ctx.re.match(r'.*("exposeAllEnv"|exposeAllEnv|RENOVATE_EXPOSE_ALL_ENV)\s*:\s*"?true"?\b.*', line):
                 ctx.emit.finding(
