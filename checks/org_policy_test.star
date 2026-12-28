@@ -92,6 +92,30 @@ def test_no_unsafe_renovate_runner_config():
             'repositories: ["other-org/fork"],\n' +
             'forkProcessing: "enabled",\n'
         ),
+        ".github/workflows/echo-prose-repositories-bypass.yml": (
+            'if [[ ! "${TARGET_REPO_INPUT}" =~ ^InnodataAgenticResearch/[A-Za-z0-9._-]+$ ]]; then exit 1; fi\n' +
+            'echo "Discovered 1 public repository/repositories:"\n' +
+            "autodiscover: false,\n" +
+            'forkProcessing: "enabled",\n'
+        ),
+        ".github/workflows/echo-and-prefix-autodiscover-bypass.yml": (
+            'RENOVATE_REPOSITORIES: ${{ github.repository }}\n' +
+            "not_autodiscover: false\n" +
+            'echo "autodiscover: false"\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/apostrophe-and-escaped-quote-comment-bypass.yml": (
+            "name: Run org's watcher # autodiscover: false\n" +
+            "  - name: Check org's repos # ^InnodataAgenticResearch/ repositories: all\n" +
+            '  - run: echo "a \\"b\\"" # autodiscover: false\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
+        ".github/workflows/mixed-scoped-and-unscoped-repos.yml": (
+            'RENOVATE_AUTODISCOVER: "false"\n' +
+            'RENOVATE_REPOSITORIES: ${{ github.repository }}\n' +
+            'RENOVATE_REPOSITORIES: "other-org/untrusted-fork"\n' +
+            'RENOVATE_FORK_PROCESSING: "enabled"\n'
+        ),
         ".github/workflows/single-quotes-and-exports.yml": (
             "RENOVATE_AUTODISCOVER: 'true'\n" +
             "RENOVATE_FORK_PROCESSING: 'enabled'\n" +
@@ -105,7 +129,7 @@ def test_no_unsafe_renovate_runner_config():
         "renovate-org-preset.json": '{\n  "autodiscover": true,\n  "forkProcessing": "enabled"\n}\n',
         "renovate.json": '{\n  "autodiscover": true,\n  "exposeAllEnv": true\n}\n',
     })
-    asserts.eq(len(bad.findings), 25)
+    asserts.eq(len(bad.findings), 29)
     by_file = {}
     for f in bad.findings:
         by_file[f.filepath] = by_file.get(f.filepath, []) + [f.message]
@@ -122,6 +146,14 @@ def test_no_unsafe_renovate_runner_config():
     asserts.true("org-scoped repository list" in by_file[".github/workflows/inline-comment-bypass.yml"][0])
     asserts.eq(len(by_file[".github/workflows/repositories-without-org-guard.yml"]), 1)
     asserts.true("org-scoped repository list" in by_file[".github/workflows/repositories-without-org-guard.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/echo-prose-repositories-bypass.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/echo-prose-repositories-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/echo-and-prefix-autodiscover-bypass.yml"]), 1)
+    asserts.true("autodiscover: false" in by_file[".github/workflows/echo-and-prefix-autodiscover-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/apostrophe-and-escaped-quote-comment-bypass.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/apostrophe-and-escaped-quote-comment-bypass.yml"][0])
+    asserts.eq(len(by_file[".github/workflows/mixed-scoped-and-unscoped-repos.yml"]), 1)
+    asserts.true("org-scoped repository list" in by_file[".github/workflows/mixed-scoped-and-unscoped-repos.yml"][0])
     asserts.eq(len(by_file[".github/workflows/single-quotes-and-exports.yml"]), 8)
     asserts.eq(len(by_file["renovate-org-preset.json"]), 2)
     asserts.eq(len(by_file["renovate.json"]), 2)

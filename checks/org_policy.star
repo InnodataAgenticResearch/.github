@@ -94,11 +94,12 @@ def _strip_inline_comment(raw_line):
             escaped = True
             continue
         if ch == "'" and not in_dq:
-            in_sq = not in_sq
+            if in_sq or i == 0 or raw_line[i - 1] in (" ", "\t", ":", "=", ",", "[", "(", "{"):
+                in_sq = not in_sq
         elif ch == '"' and not in_sq:
             in_dq = not in_dq
         elif ch == "#" and not in_sq and not in_dq:
-            if i == 0 or raw_line[i - 1] in (" ", "\t"):
+            if raw_line[i - 1] in (" ", "\t"):
                 return raw_line[:i].rstrip()
     return raw_line.rstrip()
 
@@ -134,14 +135,14 @@ def no_unsafe_renovate_runner_config(ctx):
                 has_target_repo_input = True
             if "^InnodataAgenticResearch/" in clean_line:
                 has_org_prefix_guard = True
-            if ctx.re.match(r'.*("autodiscover"|autodiscover|RENOVATE_AUTODISCOVER)\s*[:=]\s*[\'"]?false[\'"]?\b.*', clean_line):
+            if ctx.re.match(r'^\s*(export\s+)?("autodiscover"|autodiscover|RENOVATE_AUTODISCOVER)\s*[:=]\s*[\'"]?false[\'"]?\s*,?\s*$', clean_line):
                 has_autodiscover_false = True
-            if ctx.re.match(r'.*("repositories"|repositories)\s*:.*', clean_line):
+            if ctx.re.match(r'^\s*("repositories"|repositories)\s*:\s*\S+.*', clean_line):
                 has_repositories_key = True
-            if ctx.re.match(r'.*\bRENOVATE_REPOSITORIES\s*[:=]\s*.*', clean_line):
+            if ctx.re.match(r'^\s*(export\s+)?RENOVATE_REPOSITORIES\s*[:=]\s*.*', clean_line):
                 if (
-                    ctx.re.match(r'.*\bRENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?\$\{\{\s*github\.repository\s*\}\}[\'"]?\s*$', clean_line) or
-                    ctx.re.match(r'.*\bRENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?InnodataAgenticResearch/[A-Za-z0-9._-]+[\'"]?\s*$', clean_line)
+                    ctx.re.match(r'^\s*(export\s+)?RENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?\$\{\{\s*github\.repository\s*\}\}[\'"]?\s*$', clean_line) or
+                    ctx.re.match(r'^\s*(export\s+)?RENOVATE_REPOSITORIES\s*[:=]\s*[\'"]?InnodataAgenticResearch/[A-Za-z0-9._-]+[\'"]?\s*$', clean_line)
                 ):
                     has_scoped_renovate_repos_env = True
                 else:
